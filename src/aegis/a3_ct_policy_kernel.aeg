@@ -1,0 +1,90 @@
+module a3_ct_policy_kernel;
+
+// ==============================================================================
+// AEGIS A3-CT STANDALONE CONSTANT-TIME BINARY VERIFIER POLICY KERNEL
+// Collision-free Facility 642 verdict codes (-642001 .. -642006):
+//   1       : CT_PASS (branchless, div-free, indirect-free, sbox-free, dudect ok)
+//   -642001 : CT_ERR_DISASM_UNAVAILABLE (fail-closed if symbol/objdump missing)
+//   -642002 : CT_ERR_COMPILED_BRANCH_DETECTED (x86-64 jcc / ARM64 cbz/b.cond)
+//   -642003 : CT_ERR_COMPILED_VAR_DIV_DETECTED (x86-64 div/idiv / ARM64 udiv/sdiv)
+//   -642004 : CT_ERR_COMPILED_INDIRECT_JUMP (x86-64 jmp*/call* / ARM64 br/blr)
+//   -642005 : CT_ERR_SECRET_INDEXED_TABLE_LOAD (SIB/gather/reg-indexed load)
+//   -642006 : CT_ERR_DUDECT_TIMING_LEAK (empirical Welch |t| > threshold)
+//
+// Strict Rule 6: Zero em-dashes and zero en-dashes.
+// ==============================================================================
+
+const A3CT_OK: i64 = 1;
+const A3CT_ERR_DISASM_UNAVAILABLE: i64 = -642001;
+const A3CT_ERR_COMPILED_BRANCH_DETECTED: i64 = -642002;
+const A3CT_ERR_COMPILED_VAR_DIV_DETECTED: i64 = -642003;
+const A3CT_ERR_COMPILED_INDIRECT_JUMP: i64 = -642004;
+const A3CT_ERR_SECRET_INDEXED_TABLE_LOAD: i64 = -642005;
+const A3CT_ERR_DUDECT_TIMING_LEAK: i64 = -642006;
+
+@pure
+@no_heap
+@deterministic
+@requires(disasm_ok >= 0 && disasm_ok <= 1)
+@requires(branch_insns >= 0 && branch_insns <= 100000)
+@requires(var_div_insns >= 0 && var_div_insns <= 100000)
+@requires(indirect_jmp_insns >= 0 && indirect_jmp_insns <= 100000)
+@requires(strict_sbox >= 0 && strict_sbox <= 1)
+@requires(indexed_load_insns >= 0 && indexed_load_insns <= 100000)
+@requires(dudect_ran >= 0 && dudect_ran <= 1)
+@requires(dudect_abs_t_x100 >= 0 && dudect_abs_t_x100 <= 1000000)
+@requires(dudect_thresh_x100 >= 100 && dudect_thresh_x100 <= 10000)
+@ensures((result == 1 || (result >= -642006 && result <= -642001)) && ((result == 1) == (disasm_ok == 1 && branch_insns == 0 && var_div_insns == 0 && indirect_jmp_insns == 0 && (strict_sbox == 0 || indexed_load_insns == 0) && (dudect_ran == 0 || dudect_abs_t_x100 <= dudect_thresh_x100))))
+@verify(a3_ct_eval_binary_verdict(1, 0, 0, 0, 1, 0, 1, 120, 450) == 1)
+@verify(a3_ct_eval_binary_verdict(1, 0, 0, 0, 1, 0, 0, 999, 450) == 1)
+@verify(a3_ct_eval_binary_verdict(1, 0, 0, 0, 0, 3, 1, 120, 450) == 1)
+@verify(a3_ct_eval_binary_verdict(0, 0, 0, 0, 1, 0, 1, 100, 450) == -642001)
+@verify(a3_ct_eval_binary_verdict(1, 1, 0, 0, 1, 0, 1, 100, 450) == -642002)
+@verify(a3_ct_eval_binary_verdict(1, 0, 1, 0, 1, 0, 1, 100, 450) == -642003)
+@verify(a3_ct_eval_binary_verdict(1, 0, 0, 1, 1, 0, 1, 100, 450) == -642004)
+@verify(a3_ct_eval_binary_verdict(1, 0, 0, 0, 1, 1, 1, 100, 450) == -642005)
+@verify(a3_ct_eval_binary_verdict(1, 0, 0, 0, 1, 0, 1, 451, 450) == -642006)
+export fn a3_ct_eval_binary_verdict(
+    disasm_ok: i64,
+    branch_insns: i64,
+    var_div_insns: i64,
+    indirect_jmp_insns: i64,
+    strict_sbox: i64,
+    indexed_load_insns: i64,
+    dudect_ran: i64,
+    dudect_abs_t_x100: i64,
+    dudect_thresh_x100: i64
+) -> i64 {
+    if disasm_ok != 1 {
+        return A3CT_ERR_DISASM_UNAVAILABLE;
+    }
+    if branch_insns > 0 {
+        return A3CT_ERR_COMPILED_BRANCH_DETECTED;
+    }
+    if var_div_insns > 0 {
+        return A3CT_ERR_COMPILED_VAR_DIV_DETECTED;
+    }
+    if indirect_jmp_insns > 0 {
+        return A3CT_ERR_COMPILED_INDIRECT_JUMP;
+    }
+    if strict_sbox == 1 && indexed_load_insns > 0 {
+        return A3CT_ERR_SECRET_INDEXED_TABLE_LOAD;
+    }
+    if dudect_ran == 1 && dudect_abs_t_x100 > dudect_thresh_x100 {
+        return A3CT_ERR_DUDECT_TIMING_LEAK;
+    }
+    return A3CT_OK;
+}
+
+@test
+fn test_a3_ct_policy_kernel() -> i64 {
+    let _p1: u64 = assert_eq(a3_ct_eval_binary_verdict(1, 0, 0, 0, 1, 0, 1, 450, 450), 1);
+    let _p2: u64 = assert_eq(a3_ct_eval_binary_verdict(1, 0, 0, 0, 1, 0, 1, 451, 450), -642006);
+    let _p3: u64 = assert_eq(a3_ct_eval_binary_verdict(1, 0, 0, 0, 1, 2, 0, 0, 450), -642005);
+    let _p4: u64 = assert_eq(a3_ct_eval_binary_verdict(1, 0, 0, 0, 0, 2, 0, 0, 450), 1);
+    let _p5: u64 = assert_eq(a3_ct_eval_binary_verdict(0, 0, 0, 0, 1, 0, 0, 0, 450), -642001);
+    let _p6: u64 = assert_eq(a3_ct_eval_binary_verdict(1, 2, 0, 0, 1, 0, 0, 0, 450), -642002);
+    let _p7: u64 = assert_eq(a3_ct_eval_binary_verdict(1, 0, 2, 0, 1, 0, 0, 0, 450), -642003);
+    let _p8: u64 = assert_eq(a3_ct_eval_binary_verdict(1, 0, 0, 2, 1, 0, 0, 0, 450), -642004);
+    return 1;
+}

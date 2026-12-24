@@ -1,0 +1,111 @@
+name: 'a3-ct'
+description: 'Zero-dependency compiled-binary constant-time crypto verifier (x86-64 & ARM64 disassembly + empirical dudect Welch t-test + SARIF 2.1.0)'
+branding:
+  icon: 'lock'
+  color: 'blue'
+
+inputs:
+  mode:
+    description: 'Verification mode: verify-binary | verify-obj | crucible'
+    required: false
+    default: 'verify-binary'
+  file:
+    description: 'Path to C/C++ source file (verify-binary) or .o/.so/ELF binary (verify-obj)'
+    required: false
+    default: ''
+  symbol:
+    description: 'Target C/C++ extern "C" symbol name to audit'
+    required: false
+    default: ''
+  compiler:
+    description: 'Optional compiler binary (gcc, g++, clang, clang++)'
+    required: false
+    default: ''
+  opt:
+    description: 'Optimization flag for verify-binary (e.g. -O3, -O2)'
+    required: false
+    default: '-O3'
+  no-dudect:
+    description: 'Set to true to skip empirical Layer 2 dudect timing harness'
+    required: false
+    default: 'false'
+  allow-indexed-loads:
+    description: 'Set to true to allow register-indexed table loads'
+    required: false
+    default: 'false'
+  threshold:
+    description: 'Dudect |t| threshold (default 4.5)'
+    required: false
+    default: '4.5'
+  format:
+    description: 'Output format: text | json | sarif'
+    required: false
+    default: 'sarif'
+  output-file:
+    description: 'Optional output file path (e.g. a3-ct.sarif)'
+    required: false
+    default: ''
+
+outputs:
+  output-file:
+    description: 'Path written when output-file input is set'
+    value: ${{ steps.verify.outputs.output-file }}
+  exit-code:
+    description: 'Exit code returned by a3-ct (0=pass, 2=CT violation)'
+    value: ${{ steps.verify.outputs.exit-code }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Build a3-ct (zero external dependencies)
+      shell: bash
+      run: |
+        make -C "${GITHUB_ACTION_PATH}" build
+
+    - name: Run a3-ct constant-time verification
+      id: verify
+      shell: bash
+      env:
+        CT_MODE: ${{ inputs.mode }}
+        CT_FILE: ${{ inputs.file }}
+        CT_SYMBOL: ${{ inputs.symbol }}
+        CT_COMPILER: ${{ inputs.compiler }}
+        CT_OPT: ${{ inputs.opt }}
+        CT_NO_DUDECT: ${{ inputs.no-dudect }}
+        CT_ALLOW_IDX: ${{ inputs.allow-indexed-loads }}
+        CT_THRESHOLD: ${{ inputs.threshold }}
+        CT_FORMAT: ${{ inputs.format }}
+        CT_OUT: ${{ inputs.output-file }}
+      run: |
+        ARGS=("${CT_MODE}")
+        if [ "${CT_MODE}" != "crucible" ]; then
+          ARGS+=("${CT_FILE}" --fn "${CT_SYMBOL}")
+        fi
+        if [ -n "${CT_COMPILER}" ]; then
+          ARGS+=(--cc "${CT_COMPILER}")
+        fi
+        if [ "${CT_MODE}" != "verify-obj" ] && [ -n "${CT_OPT}" ]; then
+          ARGS+=(--opt "${CT_OPT}")
+        fi
+        if [ "${CT_NO_DUDECT}" = "true" ]; then
+          ARGS+=(--no-dudect)
+        fi
+        if [ "${CT_ALLOW_IDX}" = "true" ]; then
+          ARGS+=(--allow-indexed-loads)
+        fi
+        if [ -n "${CT_THRESHOLD}" ] && [ "${CT_MODE}" = "verify-binary" ]; then
+          ARGS+=(--threshold "${CT_THRESHOLD}")
+        fi
+        if [ "${CT_MODE}" != "crucible" ]; then
+          ARGS+=(--format "${CT_FORMAT}")
+          if [ -n "${CT_OUT}" ]; then
+            ARGS+=(--out "${CT_OUT}")
+            echo "output-file=${CT_OUT}" >> "${GITHUB_OUTPUT}"
+          fi
+        fi
+        set +e
+        "${GITHUB_ACTION_PATH}/bin/a3-ct" "${ARGS[@]}"
+        RC=$?
+        set -e
+        echo "exit-code=${RC}" >> "${GITHUB_OUTPUT}"
+        exit "${RC}"

@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  linux-test:
+    name: Linux C++20 Zero-Dep Build & 6-Mutant ASan+UBSan Oracle
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Lint, build zero-dependency binary & run live crucible
+        run: |
+          make lint
+          make build
+          ./bin/a3-ct --version
+          ldd ./bin/a3-ct || true
+          ./bin/a3-ct crucible --no-dudect
+
+      - name: Run 6-mutant ASan+UBSan oracle (M-CT-1..6)
+        run: make test
+
+  macos-test:
+    name: macOS arm64 Zero-Dep Build & Oracle
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Build & test on Apple Silicon (zero external deps)
+        run: |
+          make lint CXX=clang++
+          make build CXX=clang++
+          ./bin/a3-ct crucible --cc clang --no-dudect
+          make test CXX=clang++
