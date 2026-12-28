@@ -26,7 +26,7 @@ else
 endif
 
 BINARY := bin/a3-ct
-ORACLE := bin/a3-ct-arch30-oracle
+ORACLE := build/a3-ct-arch30-oracle
 OBJDIR := obj
 REL_CXXFLAGS := -O3 -ffunction-sections -fdata-sections -std=c++20 -Wall -Wextra -Werror $(PORTABLE_REL_CFLAGS)
 ASAN_CXXFLAGS := -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -std=c++20 -Wall -Wextra -Werror
@@ -53,7 +53,7 @@ lint:
 	$(CXX) -fsyntax-only -std=c++20 -Wall -Wextra -Werror test/a3_ct_arch30_oracle.cpp
 
 $(ORACLE): test/a3_ct_arch30_oracle.cpp include/a3_ct_engine.hpp include/a3_ct_policy_kernel.hpp | $(BINARY)
-	@mkdir -p bin
+	@mkdir -p build
 	$(CXX) $(ASAN_CXXFLAGS) $< -o $@
 
 test: $(BINARY) $(ORACLE)
@@ -63,4 +63,4 @@ prove:
 	../aegis-core/bin/aegisc prove src/aegis/a3_ct_policy_kernel.aeg --no-cache
 
 clean:
-	rm -rf $(OBJDIR) bin/
+	rm -rf $(OBJDIR) build/ bin/
