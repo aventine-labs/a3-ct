@@ -388,33 +388,82 @@ public:
         const std::string& symbol_name,
         BinaryCtReport& rep
     ) {
+        rep.disasm_ok = false;
+        rep.total_insns = 0;
+        rep.branch_insns = 0;
+        rep.var_div_insns = 0;
+        rep.indirect_jmp_insns = 0;
+        rep.indexed_load_insns = 0;
+        rep.cmov_insns = 0;
+        rep.offending_insns.clear();
+        rep.detail.clear();
+
         const std::string elf_tag = "<" + symbol_name + ">:";
         const std::string macho_tag = "<_" + symbol_name + ">:";
-        const bool has_elf = (disasm_stdout.find(elf_tag) != std::string::npos);
-        const bool has_macho = (disasm_stdout.find(macho_tag) != std::string::npos);
-        if (!has_elf && !has_macho) {
-            rep.disasm_ok = false;
-            rep.detail = "Disassembler did not find symbol '" + symbol_name + "'";
-            return false;
-        }
-        const std::string active_tag = has_elf ? elf_tag : macho_tag;
+        const std::string plain_elf = symbol_name + ":";
+        const std::string plain_macho = "_" + symbol_name + ":";
 
+        auto trim_line = [](const std::string& s) -> std::string {
+            size_t b = 0;
+            while (b < s.size() && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r')) ++b;
+            size_t e = s.size();
+            while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r')) --e;
+            return s.substr(b, e - b);
+        };
+
+        auto is_symbol_header_line = [&](const std::string& trimmed) -> bool {
+            if (trimmed.empty()) return false;
+            if (trimmed.find(">:") != std::string::npos && trimmed.find('<') != std::string::npos) {
+                return true;
+            }
+            if (trimmed.back() == ':' &&
+                trimmed.find(' ') == std::string::npos &&
+                trimmed.find('\t') == std::string::npos) {
+                for (size_t i = 0; i + 1 < trimmed.size(); ++i) {
+                    const unsigned char ch = static_cast<unsigned char>(trimmed[i]);
+                    if ((ch >= 'g' && ch <= 'z') || (ch >= 'G' && ch <= 'Z') || ch == '_') {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+
+        auto matches_target_header = [&](const std::string& ln, const std::string& trimmed) -> bool {
+            return (ln.find(elf_tag) != std::string::npos) ||
+                   (ln.find(macho_tag) != std::string::npos) ||
+                   (trimmed == plain_macho) ||
+                   (trimmed == plain_elf);
+        };
+
+        bool found_header = false;
         bool in_fn = false;
         std::istringstream iss(disasm_stdout);
         std::string ln;
         while (std::getline(iss, ln)) {
-            if (ln.find(active_tag) != std::string::npos) {
-                in_fn = true;
+            const std::string trimmed = trim_line(ln);
+            if (!in_fn) {
+                if (matches_target_header(ln, trimmed)) {
+                    found_header = true;
+                    in_fn = true;
+                }
                 continue;
             }
-            if (!in_fn) continue;
-            if (ln.empty()) break;
-            // Stop if a new symbol label begins
-            if (ln.find(">:") != std::string::npos && ln.find('<') != std::string::npos) break;
+            if (trimmed.empty()) break;
+            // Stop if a new symbol label begins (ELF `<sym>:` or Mach-O `_sym:`)
+            if (is_symbol_header_line(trimmed)) break;
 
+            size_t p = 0;
             const size_t colon = ln.find(':');
-            if (colon == std::string::npos) continue;
-            size_t p = colon + 1u;
+            if (colon != std::string::npos) {
+                p = colon + 1u;
+            } else {
+                // Mach-O `objdump --macho -d --no-show-raw-insn` format: `<hex_addr>\t<mnem>\t<operands>`
+                while (p < ln.size() && (ln[p] == ' ' || ln[p] == '\t')) ++p;
+                const size_t hex_start = p;
+                while (p < ln.size() && std::isxdigit(static_cast<unsigned char>(ln[p]))) ++p;
+                if (p == hex_start || p >= ln.size() || (ln[p] != ' ' && ln[p] != '\t')) continue;
+            }
             while (p < ln.size() && (ln[p] == ' ' || ln[p] == '\t')) ++p;
             if (p >= ln.size()) continue;
             size_t e = p;
@@ -452,6 +501,11 @@ public:
                 }
             }
         }
+        if (!found_header) {
+            rep.disasm_ok = false;
+            rep.detail = "Disassembler did not find symbol '" + symbol_name + "'";
+            return false;
+        }
         rep.disasm_ok = (rep.total_insns > 0);
         if (!rep.disasm_ok && rep.detail.empty()) {
             rep.detail = "Symbol '" + symbol_name + "' contained 0 decoded instructions";
@@ -465,12 +519,25 @@ public:
         BinaryCtReport& rep
     ) {
         const std::string dis = find_disassembler();
-        // Try symbol-filtered disassembly first; fall back to full -d for Mach-O/llvm-objdump prefix differences
+        // 1. ELF symbol-filtered disassembly
         auto r = run_execvp_capture(
             {dis, "-d", "--no-show-raw-insn", "--disassemble=" + symbol_name, obj_path.string()}, 15);
         if (r.exit_code == 0 && inspect_disassembly_text(r.stdout_text, symbol_name, rep)) {
             return true;
         }
+        // 2. Mach-O underscore-prefixed symbol-filtered disassembly (bypasses offset-0 `ltmp0` alias)
+        r = run_execvp_capture(
+            {dis, "-d", "--no-show-raw-insn", "--disassemble=_" + symbol_name, obj_path.string()}, 15);
+        if (r.exit_code == 0 && inspect_disassembly_text(r.stdout_text, symbol_name, rep)) {
+            return true;
+        }
+        // 3. Mach-O native llvm-objdump parser (`--macho -d` resolves offset-0 symbols past `ltmp0`)
+        r = run_execvp_capture(
+            {dis, "--macho", "-d", "--no-show-raw-insn", obj_path.string()}, 15);
+        if (r.exit_code == 0 && inspect_disassembly_text(r.stdout_text, symbol_name, rep)) {
+            return true;
+        }
+        // 4. Full ELF/generic disassembly fallback
         r = run_execvp_capture({dis, "-d", "--no-show-raw-insn", obj_path.string()}, 15);
         if (r.exit_code != 0) {
             rep.disasm_ok = false;

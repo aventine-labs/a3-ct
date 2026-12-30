@@ -112,6 +112,31 @@ void verifyArm64DisasmParser() {
     must(Aegis::Ct::BinaryCtVerifier::inspect_disassembly_text(arm_clean, "arm_ct_clean", r4), "ARM64 clean disasm parse");
     Aegis::Ct::BinaryCtVerifier::finalize_verdict(r4);
     must(r4.ok && r4.verdict == 1 && r4.cmov_insns == 1, "ARM64 csel must pass CT_PASS");
+
+    // Mach-O `objdump --macho -d --no-show-raw-insn` format (plain `_sym:` header + tab-separated addr/mnemonic)
+    const std::string macho_disasm =
+        "target.o:\n"
+        "(__TEXT,__text) section\n"
+        "_ct_select_u64:\n"
+        "0000000000000000\tand\tx8, x0, #0x1\n"
+        "0000000000000004\tcmp\tx8, #0x0\n"
+        "0000000000000008\tcsel\tx0, x1, x2, ne\n"
+        "000000000000000c\tret\n"
+        "_leaky_branch_compare:\n"
+        "0000000000000010\tcbz\tx0, 0x1c\n"
+        "0000000000000014\tret\n";
+    Aegis::Ct::BinaryCtReport r5{};
+    r5.strict_sbox = true;
+    must(Aegis::Ct::BinaryCtVerifier::inspect_disassembly_text(macho_disasm, "ct_select_u64", r5), "Mach-O clean parse");
+    Aegis::Ct::BinaryCtVerifier::finalize_verdict(r5);
+    must(r5.ok && r5.verdict == 1 && r5.total_insns == 4 && r5.cmov_insns == 1 && r5.branch_insns == 0,
+         "Mach-O _ct_select_u64 must stop before _leaky_branch_compare and pass CT_PASS");
+
+    Aegis::Ct::BinaryCtReport r6{};
+    r6.strict_sbox = true;
+    must(Aegis::Ct::BinaryCtVerifier::inspect_disassembly_text(macho_disasm, "leaky_branch_compare", r6), "Mach-O branch parse");
+    Aegis::Ct::BinaryCtVerifier::finalize_verdict(r6);
+    must(!r6.ok && r6.verdict == -642002 && r6.branch_insns == 1, "Mach-O _leaky_branch_compare must trigger -642002");
 }
 
 void verifyLive6Mutants() {
