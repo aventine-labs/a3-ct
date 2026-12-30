@@ -23,7 +23,7 @@ jobs:
           - os: ubuntu-22.04-arm
             artifact: a3-ct-linux-aarch64
             cxx: g++
-          - os: macos-15
+          - os: macos-26
             artifact: a3-ct-darwin-arm64
             cxx: clang++
     steps:
